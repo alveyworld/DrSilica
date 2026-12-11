@@ -1,0 +1,17 @@
+*.o
+*.sams
+*.iface
+*.derived
+*.a
+silica.config
+silica.config.*
+silica.atoms
+silica.shapes
+silica.link
+silica.config.compiler
+.silica.config.units
+falling_capsule
+build.log
+dangerous_exposure_source/obj/
+dangerous_exposure_source/lib/
+.DS_Store

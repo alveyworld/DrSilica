@@ -1,0 +1,50 @@
+// The random numbers: a linear congruential generator whose state is the seed. No effects.
+module randomizer;
+
+use grid;
+
+export next_rand/1;
+export half_name/1;
+export target_name/1;
+export place_targets/3;
+
+fn next_rand(seed: int64) -> int64 {
+    (seed * 1103515245 + 12345) % 2147483648
+}
+
+fn target_name(k: int64) -> string {
+    case k == 0 of {
+        true -> "r";
+        false -> case k == 1 of {
+            true -> "g";
+            false -> "b"
+        }
+    }
+}
+
+fn half_name(k: int64) -> string {
+    case k == 0 of {
+        true -> "R";
+        false -> case k == 1 of {
+            true -> "G";
+            false -> "B"
+        }
+    }
+}
+
+fn place_targets(board: string, n: int64, seed: int64) -> (string, int64) {
+    case n == 0 of {
+        true -> (board, seed);
+        false -> {
+            s1: int64 <- next_rand(seed);
+            idx: int64 <- 64 + (s1 / 65536) % 64;
+            free: boolean <- grid@is_free(board, idx / 8, idx % 8);
+            k: int64 <- (s1 / 4194304) % 3;
+            case free of {
+                true -> place_targets(grid@put(board, idx / 8, idx % 8, target_name(k)), n - 1, s1);
+                false -> place_targets(board, n, s1)
+            }
+        }
+    }
+}
+

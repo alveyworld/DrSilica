@@ -1,0 +1,233 @@
+module main;
+
+use rules;
+use render;
+use game_model;
+
+// A check prints PASS or FAIL and gives the result back, so main can fail the run.
+fn check(name: string, ok: boolean) -> boolean {
+    sequence proc[device_io]
+        _: atom <- println(concat(case ok of { true -> "PASS  "; false -> "FAIL  " }, name))
+    produces
+        pure ok
+    end
+}
+
+
+fn t0() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), r: 5, c: 0, orientation: 0, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g0, "a");
+    check("1 blocked move: left wall leaves the capsule where it was", (g1.r == 5) and (g1.c == 0) and (g1.orientation == 0) and (g1.events == ""))
+}
+
+fn t1() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "...r...."), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), r: 5, c: 3, orientation: 0, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g0, "w");
+    check("2 blocked rotation: orientation and both cells unchanged (no kick)", (g1.orientation == 0) and (g1.r == 5) and (g1.c == 3))
+}
+
+fn t2() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), ".......g"), "........"), "...r...."), r: 14, c: 3, orientation: 0, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(g0);
+    check("3 land and lock: both halves lock on the board, round goes on", (g1.board == concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), ".......g"), "...RF..."), "...r....")) and (g1.phase == :falling))
+}
+
+fn t3() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), ".......g"), "........"), "...r...."), r: 14, c: 3, orientation: 0, a: "R", b: "G", na: "B", nb: "R", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(g0);
+    check("3b next capsule: the preview becomes the falling capsule, back at the top centre", (g1.a == "B") and (g1.b == "R") and (g1.r == 0) and (g1.c == 3))
+}
+
+fn t4() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), ".......g"), "........"), ".XX....."), r: 14, c: 3, orientation: 0, a: "R", b: "R", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(rules@tick(g0));
+    check("4 horizontal match: four cells clear, score 40, events lock clear spawn", (g1.board == concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), ".......g"), "........"), "........")) and (g1.score == 40) and (g1.events == "lock;clear:4;spawn;") and (g1.chain == 1))
+}
+
+fn t5() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), ".......g"), ".....V.."), ".....V.."), r: 8, c: 5, orientation: 3, a: "B", b: "B", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(rules@tick(rules@tick(rules@tick(rules@tick(rules@tick(g0))))));
+    check("5 vertical match: four cells in column 5 clear, score 40", (g1.board == concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), ".......g"), "........"), "........")) and (g1.score == 40))
+}
+
+fn t6() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "..W....."), "..W....."), "..W....."), "WW.....g"), "..rr...."), "........"), r: 13, c: 2, orientation: 0, a: "G", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(g0);
+    check("6 crossing: union of seven cells clears once, score 70", (g1.board == concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), ".......g"), "..rr...."), "........")) and (g1.score == 70))
+}
+
+fn t7() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), ".......g"), "........"), "XXX....."), r: 13, c: 3, orientation: 3, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(rules@tick(rules@tick(g0)));
+    check("7 split pair: G half falls to row 15 after R is cleared", (g1.board == concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), ".......g"), "........"), "...W....")) and (g1.score == 40))
+}
+
+fn t8() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "WW.....g"), "..W....."), "XXX....."), r: 13, c: 3, orientation: 3, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(rules@tick(rules@tick(g0)));
+    check("8/9 chain: first clear drops pieces into a second run; scores 40 then 80", (g1.board == concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), ".......g"), "........"), "........")) and (g1.score == 120))
+}
+
+fn t9() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "WW.....g"), "..W....."), "XXX....."), r: 13, c: 3, orientation: 3, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(rules@tick(g0));
+    g2: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(g1);
+    check("8b chain: chain is 2 and the last landing logs both clears", (g2.chain == 2) and (g2.events == "lock;clear:4;settle;chain:2;clear:4;spawn;"))
+}
+
+fn ticks(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, n: int64) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    case n == 0 of {
+        true -> g;
+        false -> ticks(rules@tick(g), n - 1)
+    }
+}
+
+fn t10() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("...r....", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), r: 0, c: 0, orientation: 0, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- ticks(g0, 16);
+    g2: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(g1);
+    check("10 spawn blocked: phase is lost, loss logged once, later ticks log nothing", (g1.phase == :lost) and (g1.events == "lock;lost;") and (g2.phase == :lost) and (g2.events == ""))
+}
+
+fn t11() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "rrr....."), r: 14, c: 3, orientation: 0, a: "R", b: "R", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(rules@tick(g0));
+    check("11 target completion: board empty, phase won, score 50, events lock clear won", (g1.board == concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........")) and (g1.phase == :won) and (g1.score == 50) and (g1.events == "lock;clear:5;won;"))
+}
+
+fn t12() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "rrr....."), r: 14, c: 3, orientation: 0, a: "R", b: "R", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(rules@tick(g0));
+    g2: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g1, "x");
+    g3: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(g2);
+    check("11b after won: drop and gravity change nothing and log nothing", (g2.r == g1.r) and (g2.c == g1.c) and (g2.board == g1.board) and (g2.phase == :won) and (g3.events == "") and (g3.phase == :won))
+}
+
+fn play(keys: string, i: int64, g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    case i == length_bytes(keys) of {
+        true -> g;
+        false -> play(keys, i + 1, rules@command(rules@tick(g), substring(keys, i, i + 1)))
+    }
+}
+
+fn t13() -> boolean {
+    a: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- play("\nadwsxadwsxadwsx", 0, rules@new_game(99));
+    b: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- play("\nadwsxadwsxadwsx", 0, rules@new_game(99));
+    check("12 replay determinism: two runs match exactly", (a.board == b.board) and (a.score == b.score) and (a.phase == b.phase) and (a.r == b.r) and (a.c == b.c) and (a.rng == b.rng))
+}
+
+fn t14() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), r: 5, c: 3, orientation: 0, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g0, "d");
+    g2: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g1, "w");
+    check("13 events: a move logs move; a rotation logs rotate; each key counts as an action", (g1.events == "move;") and (g2.events == "rotate;") and (g2.action == 2))
+}
+
+fn t15() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), r: 5, c: 3, orientation: 0, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g0, "p");
+    g2: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(g1);
+    g3: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g2, "p");
+    g4: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g3, "r");
+    check("14 pause: paused stops gravity, resume and restart log their events, restart is a fresh round", (g1.phase == :paused) and (g1.events == "pause;") and (g2.r == 5) and (g2.events == "") and (g3.phase == :falling) and (g3.events == "resume;") and (g4.phase == :ready) and (g4.score == 0) and (g4.events == "restart;"))
+}
+
+fn t16() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), r: 5, c: 3, orientation: 0, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g0, "d");
+    d: string <- render@dump(g1);
+    _: boolean <- check("15 dump: status line starts with phase, score, seed and action", substring(d, 0, 13) == "phase falling" and (length_bytes(d) > 40));
+    check("15 dump: status line shows action 1 after one key", substring(d, 0, 84) == "phase falling  score 0  seed 7  action 1  level 1  chain 0  targets 0  events move;
+")
+}
+
+fn t17() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@new_game(5);
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(g0);
+    g2: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g0, "\n");
+    check("16 ready: no gravity while ready; Enter starts the round", (g0.phase == :ready) and (g1.r == g0.r) and (g1.events == "") and (g2.phase == :falling) and (g2.events == "start;") and (g2.action == 1))
+}
+
+fn t18() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), ".......g"), "........"), "rrrr...."), r: 14, c: 4, orientation: 0, a: "R", b: "R", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(rules@tick(g0));
+    check("17 level: four targets cleared give level 2, logged; gravity 550 ms at level 2, capped at 200 ms", (g1.level == 2) and (g1.cleared == 4) and (g1.events == "lock;clear:6;level:2;spawn;") and (game_model@gravity_ms(2) == 550) and (game_model@gravity_ms(100) == 200) and (game_model@gravity_ms(1) == 600))
+}
+
+fn t19() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), r: 10, c: 3, orientation: 0, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g0, "w");
+    g2: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g1, "w");
+    g3: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g2, "w");
+    g4: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g3, "w");
+    check("18 turn: right, down, left, up, right; pivot never moves", (g1.orientation == 1) and (g2.orientation == 2) and (g3.orientation == 3) and (g4.orientation == 0) and (g4.r == 10) and (g4.c == 3) and (g1.events == "rotate;"))
+}
+
+fn t20() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), r: 0, c: 3, orientation: 0, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g0, "w");
+    g2: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g1, "w");
+    g3: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g2, "w");
+    check("19 spawn row: down and left work at row 0; up is blocked by the top edge", (g1.orientation == 1) and (g2.orientation == 2) and (g3.orientation == 2) and (g3.events == ""))
+}
+
+fn t21() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), r: 5, c: 0, orientation: 1, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g0, "w");
+    check("20 left wall: turning left from column 0 is blocked", (g1.orientation == 1) and (g1.c == 0) and (g1.events == ""))
+}
+
+fn t22() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), r: 5, c: 7, orientation: 1, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(g0, "w");
+    check("21 right wall: from down, turning left at column 7 is allowed", (g1.orientation == 2) and (g1.c == 7))
+}
+
+fn t23() -> boolean {
+    g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), ".......g"), "........"), "...r...."), r: 13, c: 3, orientation: 1, a: "R", b: "G", na: "G", nb: "B", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 };
+    g1: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(g0);
+    check("22 landing after a turn: pivot R joined down, second G joined up, both stay put", (g1.board == concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat(concat("........", "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "........"), "...O...g"), "...E...."), "...r....")) and (g1.phase == :falling))
+}
+
+fn t24() -> boolean {
+    a: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@new_game(7);
+    b: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@new_game(7);
+    c: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@new_game(8);
+    check("extra: same seed, same round; other seed, other round", (a.board == b.board) and (a.board != c.board))
+}
+
+fn main() -> int64 {
+    sequence
+        r0: boolean <- t0();
+        r1: boolean <- t1();
+        r2: boolean <- t2();
+        r3: boolean <- t3();
+        r4: boolean <- t4();
+        r5: boolean <- t5();
+        r6: boolean <- t6();
+        r7: boolean <- t7();
+        r8: boolean <- t8();
+        r9: boolean <- t9();
+        r10: boolean <- t10();
+        r11: boolean <- t11();
+        r12: boolean <- t12();
+        r13: boolean <- t13();
+        r14: boolean <- t14();
+        r15: boolean <- t15();
+        r16: boolean <- t16();
+        r17: boolean <- t17();
+        r18: boolean <- t18();
+        r19: boolean <- t19();
+        r20: boolean <- t20();
+        r21: boolean <- t21();
+        r22: boolean <- t22();
+        r23: boolean <- t23();
+        r24: boolean <- t24();
+        status: int64 <- case r0 and r1 and r2 and r3 and r4 and r5 and r6 and r7 and r8 and r9 and r10 and r11 and r12 and r13 and r14 and r15 and r16 and r17 and r18 and r19 and r20 and r21 and r22 and r23 and r24 of {
+            true -> 0;
+            false -> 1
+        }
+    produces
+        pure status
+    end
+}

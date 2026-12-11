@@ -1,0 +1,39 @@
+// Constants and level rules shared by the rules, the screen and the app. No effects.
+//
+// Phases of a round (the phase field of the state):
+//   :ready    the first capsule waits; Enter starts the round
+//   :falling  a capsule is in play
+//   :paused   play is stopped with p; ticks do nothing
+//   :won      every target is gone; no capsule spawns
+//   :lost     the next capsule's cells were taken
+module game_model;
+
+export targets_at_start/0;
+export targets_per_level/0;
+export level_of/1;
+export gravity_ms/1;
+
+// Targets scattered over the lower half when a round starts.
+fn targets_at_start() -> int64 {
+    8
+}
+
+// Every this many targets cleared raises the level by one.
+fn targets_per_level() -> int64 {
+    4
+}
+
+// The level for a total number of targets cleared. Level 1 is the start.
+fn level_of(cleared: int64) -> int64 {
+    1 + cleared / targets_per_level()
+}
+
+// The gravity interval in milliseconds for a level: 600 ms at level 1, 50 ms faster per level,
+// never faster than the declared maximum speed of 200 ms per row.
+fn gravity_ms(level: int64) -> int64 {
+    slow: int64 <- 600 - 50 * (level - 1);
+    case slow < 200 of {
+        true -> 200;
+        false -> slow
+    }
+}

@@ -1,0 +1,233 @@
+// The board: a 128-byte string, 8 columns by 16 rows, cell (r, c) at byte r * 8 + c.
+//
+// Cell codes (see the header of rules.silica):
+//   "." empty; "r" "g" "b" target; joined halves R G B F E D A Z Y O P Q; loose halves X W V.
+// Gravity and joining live here, because they only read and write cells. No effects.
+module grid;
+
+export in_bounds/2;
+export at/2;
+export cell/3;
+export is_free/3;
+export put/4;
+export dots/2;
+export colour_idx/1;
+export is_half/1;
+export is_loose/1;
+export is_target/1;
+export key_of/1;
+export link_dir/1;
+export joined_code/2;
+export loose_code/1;
+export col_of/1;
+export count_targets/2;
+export dir_dr/1;
+export dir_dc/1;
+export unlink_all/3;
+export settle_from/2;
+export digit/1;
+export num_text/1;
+
+fn in_bounds(r: int64, c: int64) -> boolean {
+    (r >= 0) and (r < 16) and (c >= 0) and (c < 8)
+}
+
+fn at(board: string, i: int64) -> string {
+    substring(board, i, i + 1)
+}
+
+fn cell(board: string, r: int64, c: int64) -> string {
+    at(board, r * 8 + c)
+}
+
+fn is_free(board: string, r: int64, c: int64) -> boolean {
+    case in_bounds(r, c) of {
+        true -> cell(board, r, c) == ".";
+        false -> false
+    }
+}
+
+fn put(board: string, r: int64, c: int64, ch: string) -> string {
+    i: int64 <- r * 8 + c;
+    concat(concat(substring(board, 0, i), ch), substring(board, i + 1, 128))
+}
+
+fn dots(n: int64, acc: string) -> string {
+    case n == 0 of {
+        true -> acc;
+        false -> dots(n - 1, concat(acc, "."))
+    }
+}
+
+fn colour_idx(ch: string) -> int64 {
+    case (ch == "R") or (ch == "Q") or (ch == "P") or (ch == "O") or (ch == "X") of {
+        true -> 0;
+        false -> case (ch == "G") or (ch == "F") or (ch == "E") or (ch == "D") or (ch == "W") of {
+            true -> 1;
+            false -> case (ch == "B") or (ch == "A") or (ch == "Z") or (ch == "Y") or (ch == "V") of {
+                true -> 2;
+                false -> 0 - 1
+            }
+        }
+    }
+}
+
+fn is_half(ch: string) -> boolean {
+    colour_idx(ch) >= 0
+}
+
+fn is_loose(ch: string) -> boolean {
+    (ch == "X") or (ch == "W") or (ch == "V")
+}
+
+fn is_target(ch: string) -> boolean {
+    (ch == "r") or (ch == "g") or (ch == "b")
+}
+
+fn key_of(ch: string) -> string {
+    case is_target(ch) of {
+        true -> ch;
+        false -> case colour_idx(ch) == 0 of {
+            true -> "r";
+            false -> case colour_idx(ch) == 1 of {
+                true -> "g";
+                false -> case colour_idx(ch) == 2 of {
+                    true -> "b";
+                    false -> ""
+                }
+            }
+        }
+    }
+}
+
+fn link_dir(ch: string) -> int64 {
+    case (ch == "R") or (ch == "G") or (ch == "B") of {
+        true -> 0;
+        false -> case (ch == "Q") or (ch == "F") or (ch == "A") of {
+            true -> 1;
+            false -> case (ch == "P") or (ch == "E") or (ch == "Z") of {
+                true -> 2;
+                false -> case (ch == "O") or (ch == "D") or (ch == "Y") of {
+                    true -> 3;
+                    false -> 0 - 1
+                }
+            }
+        }
+    }
+}
+
+fn joined_code(col: int64, dir: int64) -> string {
+    case col == 0 of {
+        true -> case dir == 0 of { true -> "R"; false -> case dir == 1 of { true -> "Q"; false -> case dir == 2 of { true -> "P"; false -> "O" } } };
+        false -> case col == 1 of {
+            true -> case dir == 0 of { true -> "G"; false -> case dir == 1 of { true -> "F"; false -> case dir == 2 of { true -> "E"; false -> "D" } } };
+            false -> case dir == 0 of { true -> "B"; false -> case dir == 1 of { true -> "A"; false -> case dir == 2 of { true -> "Z"; false -> "Y" } } }
+        }
+    }
+}
+
+fn loose_code(col: int64) -> string {
+    case col == 0 of {
+        true -> "X";
+        false -> case col == 1 of {
+            true -> "W";
+            false -> "V"
+        }
+    }
+}
+
+fn col_of(name: string) -> int64 {
+    case name == "R" of {
+        true -> 0;
+        false -> case name == "G" of {
+            true -> 1;
+            false -> 2
+        }
+    }
+}
+
+fn count_targets(board: string, i: int64) -> int64 {
+    case i == 128 of {
+        true -> 0;
+        false -> case is_target(at(board, i)) of {
+            true -> 1 + count_targets(board, i + 1);
+            false -> count_targets(board, i + 1)
+        }
+    }
+}
+
+fn dir_dr(dir: int64) -> int64 {
+    case dir == 2 of {
+        true -> 0 - 1;
+        false -> case dir == 3 of {
+            true -> 1;
+            false -> 0
+        }
+    }
+}
+
+fn dir_dc(dir: int64) -> int64 {
+    case dir == 0 of {
+        true -> 1;
+        false -> case dir == 1 of {
+            true -> 0 - 1;
+            false -> 0
+        }
+    }
+}
+
+fn unlink_all(board: string, i: int64, acc: string) -> string {
+    case i == 128 of {
+        true -> acc;
+        false -> {
+            ch: string <- at(board, i);
+            dir: int64 <- link_dir(ch);
+            r: int64 <- i / 8;
+            c: int64 <- i % 8;
+            pr: int64 <- r + dir_dr(dir);
+            pc: int64 <- c + dir_dc(dir);
+            gone: boolean <- case dir < 0 of {
+                true -> false;
+                false -> (not in_bounds(pr, pc)) or (cell(board, pr, pc) == ".")
+            };
+            out: string <- case gone of {
+                true -> loose_code(colour_idx(ch));
+                false -> ch
+            };
+            unlink_all(board, i + 1, concat(acc, out))
+        }
+    }
+}
+
+fn drop_cell(board: string, r: int64, c: int64, ch: string) -> string {
+    case is_free(board, r + 1, c) of {
+        true -> drop_cell(put(put(board, r, c, "."), r + 1, c, ch), r + 1, c, ch);
+        false -> board
+    }
+}
+
+fn settle_from(board: string, i: int64) -> string {
+    case i < 0 of {
+        true -> board;
+        false -> {
+            ch: string <- at(board, i);
+            nb: string <- case is_loose(ch) of {
+                true -> drop_cell(board, i / 8, i % 8, ch);
+                false -> board
+            };
+            settle_from(nb, i - 1)
+        }
+    }
+}
+
+fn digit(d: int64) -> string {
+    case d == 0 of { true -> "0"; false -> case d == 1 of { true -> "1"; false -> case d == 2 of { true -> "2"; false -> case d == 3 of { true -> "3"; false -> case d == 4 of { true -> "4"; false -> case d == 5 of { true -> "5"; false -> case d == 6 of { true -> "6"; false -> case d == 7 of { true -> "7"; false -> case d == 8 of { true -> "8"; false -> "9" } } } } } } } } }
+}
+
+// A non-negative number as text, for the event log.
+fn num_text(n: int64) -> string {
+    case n < 10 of {
+        true -> digit(n);
+        false -> concat(num_text(n / 10), digit(n % 10))
+    }
+}

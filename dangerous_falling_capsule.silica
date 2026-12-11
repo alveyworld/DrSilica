@@ -1,0 +1,219 @@
+// Falling Capsule: a match-four puzzle for the terminal, written in Silica.
+//
+// The app is the platform edge: it reads keys from standard input, runs the gravity timer, and draws each
+// frame. The rules are in rules.silica (and the modules they use); the screen is in render.silica.
+//
+// Keys come one byte at a time. Start the game with ./play.sh, which turns off line buffering:
+//   a left   d right   w rotate   s down one row   x drop at once
+//   p pause  r restart q quit
+//
+// The app root is a dangerous_* module because it reads standard input through the console wrapper
+// (see dangerous_console.silica).
+module dangerous_falling_capsule;
+
+use dangerous_console_stdin_carrier;
+use game_model;
+use grid;
+use render;
+use rules;
+
+carried_on input: (:serial) (:stdin);
+
+// The header line: score, chain of the last landing, targets left, and the phase.
+fn header(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> atom {
+    sequence proc[device_io]
+        _: atom <- print("\x1b[2J\x1b[H");
+        _: atom <- print("Falling Capsule   score ");
+        _: atom <- print_int64(g.score);
+        _: atom <- print("   level ");
+        _: atom <- print_int64(g.level);
+        _: atom <- print("   chain ");
+        _: atom <- print_int64(g.chain);
+        _: atom <- print("   targets ");
+        _: atom <- print_int64(grid@count_targets(g.board, 0));
+        _: atom <- print("   ");
+        o: atom <- print_atom(g.phase);
+        _: atom <- println("")
+    produces
+        pure o
+    end
+}
+
+// Draw the whole screen: the header, the board with the next capsule, then the controls or the result.
+fn show(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> atom {
+    sequence proc[device_io]
+        _: atom <- header(g);
+        _: atom <- print(render@next_text(g));
+        o: atom <- print(render@render(g))
+    produces
+        pure o
+    end
+}
+
+fn stop(code: int64) -> boolean {
+    sequence proc[concurrency]
+        r: boolean <- cast_exit(code)
+    produces
+        pure r
+    end
+}
+
+fn tell_credit(car: dangerous_actor_ref, n: int64) -> boolean {
+    sequence proc[concurrency]
+        r: boolean <- cast(car, (:credit, n) impl ActorMessage {})
+    produces
+        pure r
+    end
+}
+
+// send_after takes an unsigned delay.
+fn delay(ms: int64) -> uint64 {
+    u: uint64 <- to_uint64(ms);
+    u
+}
+
+// The next gravity tick to this actor, after ms.
+fn arm(ms: int64) -> boolean {
+    sequence proc[concurrency]
+        _: timer_ref <- send_after(delay(ms), self(), :tick impl ActorMessage {})
+    produces
+        pure true
+    end
+}
+
+// One key. Game keys go to the rules; any other byte (Enter, escape sequences) is ignored.
+fn on_key(k: string, st: { car: dangerous_actor_ref, rx: { mode: atom, expected: int64, pending: string }, g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } }) -> { car: dangerous_actor_ref, rx: { mode: atom, expected: int64, pending: string }, g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } } {
+    case rules@is_command(k) of {
+        true -> {
+            g2: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@command(st.g, k);
+            _: atom <- show(g2);
+            { car: st.car, rx: st.rx, g: g2 }
+        };
+        false -> st
+    }
+}
+
+// Each byte of a chunk is one key, in order. q ends the run; every other key is played, including after a
+// round has ended (r starts another).
+// The arrow keys send ESC [ A (up), B (down), C (right) and D (left). They act as w, s, d and a.
+// Any other escape sequence is skipped. An arrow split across two chunks is not recognised (see README).
+fn arrow_key(c: string) -> string {
+    case c == "A" of {
+        true -> "w";
+        false -> case c == "B" of {
+            true -> "s";
+            false -> case c == "C" of {
+                true -> "d";
+                false -> case c == "D" of {
+                    true -> "a";
+                    false -> ""
+                }
+            }
+        }
+    }
+}
+
+// Each byte of a chunk is one key, in order. q ends the run; every other key is played, including after a
+// round has ended (r starts another).
+fn keys(s: string, i: int64, st: { car: dangerous_actor_ref, rx: { mode: atom, expected: int64, pending: string }, g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } }) -> { car: dangerous_actor_ref, rx: { mode: atom, expected: int64, pending: string }, g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } } {
+    case i == length_bytes(s) of {
+        true -> st;
+        false -> case substring(s, i, i + 1) == "\x1b" of {
+            true -> case i + 3 <= length_bytes(s) of {
+                true -> case substring(s, i + 1, i + 2) == "[" of {
+                    true -> keys(s, i + 3, on_key(arrow_key(substring(s, i + 2, i + 3)), st));
+                    false -> keys(s, i + 1, st)
+                };
+                false -> keys(s, i + 1, st)
+            };
+            false -> case substring(s, i, i + 1) == "q" of {
+                true -> {
+                    _: boolean <- stop(0);
+                    st
+                };
+                false -> keys(s, i + 1, on_key(substring(s, i, i + 1), st))
+            }
+        }
+    }
+}
+
+// A chunk from the carrier is de-tainted (recreate, in the owner's (:rx) arm) before its bytes are used.
+// The credit for the next chunk is given only after this one has been answered.
+fn on_recreated(r: (:ok, string) | (:rejected, atom), st: { car: dangerous_actor_ref, rx: { mode: atom, expected: int64, pending: string }, g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } }) -> { car: dangerous_actor_ref, rx: { mode: atom, expected: int64, pending: string }, g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } } {
+    case r of {
+        (:ok, data: string) -> {
+            st2: { car: dangerous_actor_ref, rx: { mode: atom, expected: int64, pending: string }, g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } } <- keys(data, 0, st);
+            _: boolean <- tell_credit(st2.car, 1);
+            st2
+        };
+        (:rejected, _why: atom) -> {
+            _: boolean <- tell_credit(st.car, 1);
+            st
+        }
+    }
+}
+
+fn owner(msg: (:link_up, string) | (:rx, string) | (:tx_credit, int64) | (:tx_failed, atom) | (:link_down, atom) | (:carrier_ended, int64) | :tick, state: { car: dangerous_actor_ref, rx: { mode: atom, expected: int64, pending: string }, g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } }) -> (:no_reply, { car: dangerous_actor_ref, rx: { mode: atom, expected: int64, pending: string }, g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } }) {
+    case msg of {
+        (:link_up, _info: string) -> {
+            _: atom <- show(state.g);
+            _: boolean <- tell_credit(state.car, 1);
+            (:no_reply, state)
+        };
+        (:rx, chunk: string) -> {
+            sequence proc[transport]
+                r: (:ok, string) | (:rejected, atom) <- recreate(chunk, { max_bytes: 65536 });
+                st2: { car: dangerous_actor_ref, rx: { mode: atom, expected: int64, pending: string }, g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } } <- on_recreated(r, state)
+            produces
+                pure (:no_reply, st2)
+            end
+        };
+        (:tx_credit, _n: int64) -> (:no_reply, state);
+        (:tx_failed, _why: atom) -> (:no_reply, state);
+        (:link_down, _why2: atom) -> (:no_reply, state);
+        (:carrier_ended, _k: int64) -> {
+            _: boolean <- stop(0);
+            (:no_reply, state)
+        };
+        :tick -> {
+            g2: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@tick(state.g);
+            _: atom <- case g2.events == "" of {
+                true -> show(g2);
+                false -> show(g2)
+            };
+            _: boolean <- arm(game_model@gravity_ms(g2.level));
+            (:no_reply, { car: state.car, rx: state.rx, g: g2 })
+        }
+    }
+}
+
+// The runtime links against region_dump_limit when a failure reporter is registered.
+fn region_dump_limit() -> int64 {
+    0
+}
+
+// The carrier's end reaches the failure reporter as a report (even a normal end); the reporter tells the
+// owner by its registered name.
+fn reporter(_report: string, state: int64) -> (:no_reply, int64) {
+    sequence proc[concurrency]
+        _: boolean <- cast_registered(:link_owner, (:carrier_ended, 1) impl ActorMessage {})
+    produces
+        pure (:no_reply, state)
+    end
+}
+
+fn main() -> int64 {
+    sequence proc[concurrency, device_io]
+        rep: actor_ref <- spawn(0, reporter, stack_policy(0, :release_on_return), state_policy(:keep_state_area));
+        _: atom <- register_failure_reporter(rep);
+        car: dangerous_actor_ref <- spawn_dangerous_carrier(input, stack_policy(0, :release_on_return), state_policy(:keep_state_area));
+        seed: int64 <- monotonic_time();
+        g0: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- rules@new_game(seed);
+        own: actor_ref <- spawn_registered({ car: car, rx: { mode: :stream, expected: 0, pending: "" }, g: g0 }, owner, :link_owner, stack_policy(0, :release_on_return), state_policy(:keep_state_area));
+        _: boolean <- cast(car, (:open, own, "") impl ActorMessage {});
+        _: timer_ref <- send_after(delay(game_model@gravity_ms(g0.level)), own, :tick impl ActorMessage {});
+        code: int64 <- wait_for_exit()
+    produces
+        pure code
+    end
+}

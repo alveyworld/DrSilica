@@ -1,0 +1,369 @@
+// Falling Capsule: the rules, with no effects and no I/O.
+//
+// Board cells (see grid.silica): "." empty; "r" "g" "b" target (fixed in place, red, green, blue);
+// landed capsule halves, one character each: colour, whether still joined to the partner, and for a
+// joined half the direction of the partner.
+//       joined (stays put):   right   left   up    down
+//         red                  R       Q      P     O
+//         green                G       F      E     D
+//         blue                 B       A      Z     Y
+//       loose (falls):         X red   W green  V blue
+//
+// A falling capsule is kept apart from the board. Its first half (the pivot) is at (r, c); orientation
+// 0 places the second half right, 1 down, 2 left, and 3 up from the pivot.
+//
+// The state (C below) carries the whole round: the board, the falling capsule and the next one, the score,
+// the random state, the chain length of the last landing, the phase, the event log of the last action, the
+// action count, the level and the number of targets cleared so far.
+//
+// Events are plain text, one token per event, in the order they happen:
+//   start; restart; move; rotate; fall; pause; resume; lock; clear:N; settle; chain:N; level:N; spawn; won; lost;
+// A key that changes nothing logs nothing.
+//
+// Phases: :ready (the capsule waits for Enter), :falling, :paused, :won, :lost (see game_model.silica).
+// Silica has no loops, so every repetition is a recursion. The state type is written out in full everywhere
+// because Silica has no named types.
+module rules;
+
+use grid;
+use randomizer;
+use game_model;
+
+export new_game/1;
+export command/2;
+export tick/1;
+export is_command/1;
+export game_over/1;
+export second_r/2;
+export second_c/2;
+
+fn second_r(r: int64, orientation: int64) -> int64 {
+    case orientation == 1 of {
+        true -> r + 1;
+        false -> case orientation == 3 of {
+            true -> r - 1;
+            false -> r
+        }
+    }
+}
+
+fn second_c(c: int64, orientation: int64) -> int64 {
+    case orientation == 0 of {
+        true -> c + 1;
+        false -> case orientation == 2 of {
+            true -> c - 1;
+            false -> c
+        }
+    }
+}
+
+fn pill_fits(board: string, r: int64, c: int64, orientation: int64) -> boolean {
+    grid@is_free(board, r, c) and grid@is_free(board, second_r(r, orientation), second_c(c, orientation))
+}
+
+// Grid link directions are right=0, left=1, up=2, down=3.
+fn link_dir_for_orientation(orientation: int64) -> int64 {
+    case orientation == 0 of {
+        true -> 0;
+        false -> case orientation == 1 of {
+            true -> 3;
+            false -> case orientation == 2 of {
+                true -> 1;
+                false -> 2
+            }
+        }
+    }
+}
+
+fn opposite_link_dir(dir: int64) -> int64 {
+    case dir == 0 of {
+        true -> 1;
+        false -> case dir == 1 of {
+            true -> 0;
+            false -> case dir == 2 of {
+                true -> 3;
+                false -> 2
+            }
+        }
+    }
+}
+
+fn run_len(board: string, r: int64, c: int64, dr: int64, dc: int64, key: string) -> int64 {
+    case grid@in_bounds(r, c) of {
+        false -> 0;
+        true -> case grid@key_of(grid@cell(board, r, c)) == key of {
+            false -> 0;
+            true -> 1 + run_len(board, r + dr, c + dc, dr, dc, key)
+        }
+    }
+}
+
+fn marked_cell(board: string, i: int64) -> string {
+    r: int64 <- i / 8;
+    c: int64 <- i % 8;
+    ch: string <- grid@cell(board, r, c);
+    key: string <- grid@key_of(ch);
+    h: int64 <- run_len(board, r, c, 0, 1, key) + run_len(board, r, c, 0, 0 - 1, key) - 1;
+    v: int64 <- run_len(board, r, c, 1, 0, key) + run_len(board, r, c, 0 - 1, 0, key) - 1;
+    case key == "" of {
+        true -> ch;
+        false -> case (h >= 4) or (v >= 4) of {
+            true -> "X";
+            false -> ch
+        }
+    }
+}
+
+fn mark_all(board: string, i: int64, acc: string) -> string {
+    case i == 128 of {
+        true -> acc;
+        false -> mark_all(board, i + 1, concat(acc, marked_cell(board, i)))
+    }
+}
+
+fn count_marks(marked: string, i: int64) -> int64 {
+    case i == 128 of {
+        true -> 0;
+        false -> case grid@at(marked, i) == "X" of {
+            true -> 1 + count_marks(marked, i + 1);
+            false -> count_marks(marked, i + 1)
+        }
+    }
+}
+
+fn unmark(marked: string, i: int64, acc: string) -> string {
+    case i == 128 of {
+        true -> acc;
+        false -> case grid@at(marked, i) == "X" of {
+            true -> unmark(marked, i + 1, concat(acc, "."));
+            false -> unmark(marked, i + 1, concat(acc, grid@at(marked, i)))
+        }
+    }
+}
+
+fn clear_once(board: string) -> (:cleared, string, int64) | :none {
+    marked: string <- mark_all(board, 0, "");
+    n: int64 <- count_marks(marked, 0);
+    case n == 0 of {
+        true -> :none;
+        false -> (:cleared, unmark(marked, 0, ""), n)
+    }
+}
+
+// Copy the state, changing one part of it. Silica has no record update, so each helper writes the whole record.
+fn with_events(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, e: string) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    { board: g.board, r: g.r, c: g.c, orientation: g.orientation, a: g.a, b: g.b, na: g.na, nb: g.nb, score: g.score, rng: g.rng, chain: g.chain, phase: g.phase, events: e, action: g.action, level: g.level, cleared: g.cleared }
+}
+
+fn with_pos(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, r: int64, c: int64, orientation: int64, e: string) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    { board: g.board, r: r, c: c, orientation: orientation, a: g.a, b: g.b, na: g.na, nb: g.nb, score: g.score, rng: g.rng, chain: g.chain, phase: g.phase, events: e, action: g.action, level: g.level, cleared: g.cleared }
+}
+
+fn with_phase(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, ph: atom, e: string) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    { board: g.board, r: g.r, c: g.c, orientation: g.orientation, a: g.a, b: g.b, na: g.na, nb: g.nb, score: g.score, rng: g.rng, chain: g.chain, phase: ph, events: e, action: g.action, level: g.level, cleared: g.cleared }
+}
+
+// Count one key press in the round, after the key has been applied.
+fn with_count(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, n: int64) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    { board: g.board, r: g.r, c: g.c, orientation: g.orientation, a: g.a, b: g.b, na: g.na, nb: g.nb, score: g.score, rng: g.rng, chain: g.chain, phase: g.phase, events: g.events, action: n, level: g.level, cleared: g.cleared }
+}
+
+// After a landing: the new board, score, chain and cleared-target count, and the level those give.
+fn with_progress(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, board: string, score: int64, chain: int64, cleared: int64, e: string) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    { board: board, r: g.r, c: g.c, orientation: g.orientation, a: g.a, b: g.b, na: g.na, nb: g.nb, score: score, rng: g.rng, chain: chain, phase: g.phase, events: e, action: g.action, level: game_model@level_of(cleared), cleared: cleared }
+}
+
+fn game_over(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> boolean {
+    (g.phase == :won) or (g.phase == :lost)
+}
+
+// The capsule (a, b) comes to the top centre, and the next pair is drawn from the state's random state. When its
+// cells are taken the round is lost.
+fn new_capsule(src: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, a: string, b: string, events: string) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    s1: int64 <- randomizer@next_rand(src.rng);
+    s2: int64 <- randomizer@next_rand(s1);
+    na: string <- randomizer@half_name((s1 / 65536) % 3);
+    nb: string <- randomizer@half_name((s2 / 65536) % 3);
+    fits: boolean <- pill_fits(src.board, 0, 3, 0);
+    { board: src.board, r: 0, c: 3, orientation: 0, a: a, b: b, na: na, nb: nb, score: src.score, rng: s2, chain: src.chain, phase: case fits of {
+        true -> :falling;
+        false -> :lost
+    }, events: case fits of {
+        true -> concat(events, "spawn;");
+        false -> concat(events, "lost;")
+    }, action: src.action, level: src.level, cleared: src.cleared }
+}
+
+// Clear, then unlink and settle, and repeat while that makes more runs (a chain). Matching comes first:
+// nothing falls until something has cleared. Step k of a chain scores cleared cells * 10 * k and logs chain:k.
+// A settle is logged when a clear unlinked or moved anything.
+// Returns the board, the score, the number of clearing passes, and the event log.
+fn resolve(board: string, score: int64, step: int64, log: string) -> (string, int64, int64, string) {
+    r: (:cleared, string, int64) | :none <- clear_once(board);
+    case r of {
+        :none -> (board, score, step - 1, log);
+        (:cleared, cleared: string, n: int64) -> {
+            log1: string <- case step > 1 of {
+                true -> concat(log, concat("chain:", concat(grid@num_text(step), ";")));
+                false -> log
+            };
+            log2: string <- concat(log1, concat("clear:", concat(grid@num_text(n), ";")));
+            settled: string <- grid@settle_from(grid@unlink_all(cleared, 0, ""), 127);
+            log3: string <- case not (settled == cleared) of {
+                true -> concat(log2, "settle;");
+                false -> log2
+            };
+            resolve(settled, score + n * 10 * step, step + 1, log3)
+        }
+    }
+}
+
+// The capsule has landed: its halves go on the board joined, the board resolves, the level is updated, then
+// the next capsule comes down, or the round is won when no targets are left.
+fn lock_capsule(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    pivot_dir: int64 <- link_dir_for_orientation(g.orientation);
+    second_dir: int64 <- opposite_link_dir(pivot_dir);
+    b1: string <- grid@put(g.board, g.r, g.c, grid@joined_code(grid@col_of(g.a), pivot_dir));
+    b2: string <- grid@put(b1, second_r(g.r, g.orientation), second_c(g.c, g.orientation), grid@joined_code(grid@col_of(g.b), second_dir));
+    before: int64 <- grid@count_targets(g.board, 0);
+    res: (string, int64, int64, string) <- resolve(b2, g.score, 1, "lock;");
+    case res of {
+        (board: string, score: int64, steps: int64, log: string) -> {
+            after: int64 <- grid@count_targets(board, 0);
+            total: int64 <- g.cleared + before - after;
+            oldlevel: int64 <- g.level;
+            newlevel: int64 <- game_model@level_of(total);
+            log2: string <- case newlevel > oldlevel of {
+                true -> concat(log, concat("level:", concat(grid@num_text(newlevel), ";")));
+                false -> log
+            };
+            g2: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- with_progress(g, board, score, steps, total, log2);
+            case after == 0 of {
+                true -> with_phase(g2, :won, concat(log2, "won;"));
+                false -> new_capsule(g2, g.na, g.nb, log2)
+            }
+        }
+    }
+}
+
+// A new round: the targets are scattered over the lower half and the first capsule is drawn. The round waits
+// in the ready phase until Enter starts it.
+fn new_game(seed: int64) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    p: (string, int64) <- randomizer@place_targets(grid@dots(128, ""), game_model@targets_at_start(), seed);
+    case p of {
+        (board: string, s2: int64) -> {
+            s3: int64 <- randomizer@next_rand(s2);
+            s4: int64 <- randomizer@next_rand(s3);
+            blank: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: board, r: 0, c: 3, orientation: 0, a: "R", b: "G", na: "R", nb: "G", score: 0, rng: s4, chain: 0, phase: :ready, events: "", action: 0, level: 1, cleared: 0 };
+            first: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- new_capsule(blank, randomizer@half_name((s3 / 65536) % 3), randomizer@half_name((s4 / 65536) % 3), "");
+            with_phase(first, :ready, "new;")
+        }
+    }
+}
+
+// Gravity, or a soft drop: one row down, or the capsule lands. Does nothing unless the round is falling.
+fn tick(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    case g.phase == :falling of {
+        false -> with_events(g, "");
+        true -> case pill_fits(g.board, g.r + 1, g.c, g.orientation) of {
+            true -> with_pos(g, g.r + 1, g.c, g.orientation, "fall;");
+            false -> lock_capsule(g)
+        }
+    }
+}
+
+fn fall_all(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    case pill_fits(g.board, g.r + 1, g.c, g.orientation) of {
+        true -> fall_all(with_pos(g, g.r + 1, g.c, g.orientation, concat(g.events, "fall;")));
+        false -> g
+    }
+}
+
+fn hard_drop(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    case g.phase == :falling of {
+        true -> lock_capsule(fall_all(g));
+        false -> with_events(g, "")
+    }
+}
+
+fn move_side(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, dc: int64) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    case (g.phase == :falling) and pill_fits(g.board, g.r, g.c + dc, g.orientation) of {
+        true -> with_pos(g, g.r, g.c + dc, g.orientation, "move;");
+        false -> with_events(g, "")
+    }
+}
+
+// Rotation has no wall-kick: a blocked rotation does nothing.
+fn rotate(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    next_orientation: int64 <- case g.orientation == 3 of {
+        true -> 0;
+        false -> g.orientation + 1
+    };
+    case (g.phase == :falling) and pill_fits(g.board, g.r, g.c, next_orientation) of {
+        true -> with_pos(g, g.r, g.c, next_orientation, "rotate;");
+        false -> with_events(g, "")
+    }
+}
+
+// p pauses a falling round and resumes a paused one.
+fn toggle_pause(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    case g.phase == :falling of {
+        true -> with_phase(g, :paused, "pause;");
+        false -> case g.phase == :paused of {
+            true -> with_phase(g, :falling, "resume;");
+            false -> with_events(g, "")
+        }
+    }
+}
+
+// Enter starts a ready round.
+fn start_round(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    case g.phase == :ready of {
+        true -> with_phase(g, :falling, "start;");
+        false -> with_events(g, "")
+    }
+}
+
+// r starts a new round from the random state of this one.
+fn restart(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    with_events(new_game(g.rng), "restart;")
+}
+
+// Keys: a left, d right, w rotate, s soft drop, x hard drop, p pause, r restart, Enter (\n or \r) start.
+// Anything else does nothing.
+fn is_command(key: string) -> boolean {
+    (key == "a") or (key == "d") or (key == "w") or (key == "s") or (key == "x") or (key == "p") or (key == "r") or (key == "\n") or (key == "\r")
+}
+
+fn apply_key(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, key: string) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    case key == "a" of {
+        true -> move_side(g, 0 - 1);
+        false -> case key == "d" of {
+            true -> move_side(g, 1);
+            false -> case key == "w" of {
+                true -> rotate(g);
+                false -> case key == "s" of {
+                    true -> tick(g);
+                    false -> case key == "x" of {
+                        true -> hard_drop(g);
+                        false -> case key == "p" of {
+                            true -> toggle_pause(g);
+                            false -> case key == "r" of {
+                                true -> restart(g);
+                                false -> case (key == "\n") or (key == "\r") of {
+                                    true -> start_round(g);
+                                    false -> with_events(g, "")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// One key press: applied, its events recorded, and the action counted.
+fn command(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, key: string) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    with_count(apply_key(g, key), g.action + 1)
+}

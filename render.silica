@@ -1,0 +1,135 @@
+// The screen: the board in colour, the next capsule and the line of controls or the result. Derived from the
+// state only; nothing here changes the rules. No effects.
+module render;
+
+use grid;
+use rules;
+
+export render/1;
+export next_text/1;
+export dump/1;
+
+fn colour_code(key: string) -> string {
+    case key == "r" of {
+        true -> "\x1b[31m";
+        false -> case key == "g" of {
+            true -> "\x1b[32m";
+            false -> "\x1b[34m"
+        }
+    }
+}
+
+fn glyph(ch: string) -> string {
+    case ch == "." of {
+        true -> " .";
+        false -> concat(colour_code(grid@key_of(ch)), concat(case grid@is_target(ch) of {
+            true -> "@@";
+            false -> "[]"
+        }, "\x1b[0m"))
+    }
+}
+
+fn view_at(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, r: int64, c: int64) -> string {
+    case (not rules@game_over(g)) and (r == g.r) and (c == g.c) of {
+        true -> g.a;
+        false -> case (not rules@game_over(g)) and (r == rules@second_r(g.r, g.orientation)) and (c == rules@second_c(g.c, g.orientation)) of {
+            true -> g.b;
+            false -> grid@cell(g.board, r, c)
+        }
+    }
+}
+
+fn row_text(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, r: int64, c: int64, acc: string) -> string {
+    case c == 8 of {
+        true -> acc;
+        false -> row_text(g, r, c + 1, concat(acc, glyph(view_at(g, r, c))))
+    }
+}
+
+fn rows(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, r: int64, acc: string) -> string {
+    case r == 16 of {
+        true -> acc;
+        false -> rows(g, r + 1, concat(acc, concat("|", concat(row_text(g, r, 0, ""), "|\n"))))
+    }
+}
+
+fn dump_row(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, r: int64, c: int64, acc: string) -> string {
+    case c == 8 of {
+        true -> acc;
+        false -> dump_row(g, r, c + 1, concat(acc, view_at(g, r, c)))
+    }
+}
+
+fn int_row(r: int64) -> string {
+    case r < 10 of {
+        true -> concat("0", grid@digit(r));
+        false -> concat(grid@digit(r / 10), grid@digit(r % 10))
+    }
+}
+
+fn dump_rows(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, r: int64, acc: string) -> string {
+    case r == 16 of {
+        true -> acc;
+        false -> dump_rows(g, r + 1, concat(acc, concat("r", concat(int_row(r), concat(" |", concat(dump_row(g, r, 0, ""), "|\n"))))))
+    }
+}
+
+// The phase as a word, for the debug dump.
+fn phase_name(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> string {
+    case g.phase == :ready of {
+        true -> "ready";
+        false -> case g.phase == :falling of {
+            true -> "falling";
+            false -> case g.phase == :paused of {
+                true -> "paused";
+                false -> case g.phase == :won of {
+                    true -> "won";
+                    false -> "lost"
+                }
+            }
+        }
+    }
+}
+
+// Debug dump (design doc section 9): one status line, then the board with its coordinates.
+// The status line holds the phase, score, seed state (rng), action index, level, chain, the number of targets
+// left, and the events of the last action.
+fn dump(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> string {
+    status: string <- concat("phase ", concat(phase_name(g), concat("  score ", concat(grid@num_text(g.score), concat("  seed ", concat(grid@num_text(g.rng), concat("  action ", concat(grid@num_text(g.action), concat("  level ", concat(grid@num_text(g.level), concat("  chain ", concat(grid@num_text(g.chain), concat("  targets ", concat(grid@num_text(grid@count_targets(g.board, 0)), concat("  events ", concat(g.events, "\n"))))))))))))))));
+    concat(status, concat("   01234567\n", dump_rows(g, 0, "")))
+}
+
+// The colour of a drawn capsule half, by its colour letter.
+fn name_glyph(name: string) -> string {
+    case name == "R" of {
+        true -> "\x1b[31m[]\x1b[0m";
+        false -> case name == "G" of {
+            true -> "\x1b[32m[]\x1b[0m";
+            false -> "\x1b[34m[]\x1b[0m"
+        }
+    }
+}
+
+// The next capsule, for the preview line.
+fn next_text(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> string {
+    concat("next  ", concat(name_glyph(g.na), concat(name_glyph(g.nb), "\n")))
+}
+
+// The board and the line under it: the start prompt while ready, the controls while a round is falling, else
+// the state of the round.
+fn render(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> string {
+    body: string <- rows(g, 0, "");
+    case g.phase == :ready of {
+        true -> concat(body, "Press Enter to start.   a left  d right  w rotate  s down  x drop  p pause  r restart  q quit\n");
+        false -> case g.phase == :won of {
+            true -> concat(body, "All targets cleared. Round won.   r play again   q quit\n");
+            false -> case g.phase == :lost of {
+                true -> concat(body, "No room for the next capsule. Game over.   r play again   q quit\n");
+                false -> case g.phase == :paused of {
+                    true -> concat(body, "Paused.   p resume   q quit\n");
+                    false -> concat(body, "a left  d right  w rotate  s down  x drop  p pause  r restart  q quit\n")
+                }
+            }
+        }
+    }
+}
