@@ -19,7 +19,7 @@ use rules;
 
 carried_on input: (:serial) (:stdin);
 
-// The header line: score, chain of the last landing, targets left, and the phase.
+// The header line: score, chain of the last landing, bugs left, and the phase.
 fn header(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> atom {
     sequence proc[device_io]
         _: atom <- print("\x1b[2J\x1b[H");
@@ -29,7 +29,7 @@ fn header(g: { board: string, r: int64, c: int64, orientation: int64, a: string,
         _: atom <- print_int64(g.level);
         _: atom <- print("   chain ");
         _: atom <- print_int64(g.chain);
-        _: atom <- print("   targets ");
+        _: atom <- print("   bugs ");
         _: atom <- print_int64(grid@count_targets(g.board, 0));
         _: atom <- print("   ");
         o: atom <- print_atom(g.phase);

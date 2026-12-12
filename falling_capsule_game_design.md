@@ -7,7 +7,7 @@
 
 ## 1. Summary and first playable
 
-Build a single-player puzzle game in which the player steers two-piece colored capsules into a bottle-shaped rectangular grid. Runs of at least four matching colors clear. Unsupported pieces fall, and later matches can create chains. The first playable should be a fixed-size board, three colors, one speed setting, keyboard controls, a score, and win/loss states. It should have no menus, save system, networking, or audio requirement.
+Build a single-player puzzle game in which the player steers two-piece colored capsules into a bottle-shaped rectangular grid. Runs of at least four matching colors clear. Unsupported pieces fall, and later matches can create chains. The first playable should use a fixed-size board, three colors, bottom-anchored bug fields that grow denser and taller by level, keyboard controls, a score, level-scaled gravity, and win/loss states. It should have no menus, save system, networking, or audio requirement.
 
 The first deliverable is a deterministic rules program that can run scripted turns and produce inspectable board states. The first graphical playable is conditional on a short platform experiment: establish a supported way to open a window, poll keys, and draw a grid from a Silica app on macOS. The repository establishes hosted compilation for Apple Silicon, but the reviewed materials do not establish a Silica-native graphics or input library. Keep that unknown visible; do not make the game rules depend on a particular graphics library.
 
@@ -65,6 +65,7 @@ Proposed initial tuning values for the prototype (adjust after playtesting):
 - Cap the field at 8 rows and density at 60% so the top remains open for capsule spawning.
 - Ensure the generated bug count increases at each level until a cap is reached, even when integer rounding would otherwise produce the same count. Keep all added bugs within the expanded bottom-anchored region.
 - Prevent an initial four-cell horizontal or vertical match; otherwise the board would clear bugs before the player acts. If the requested density cannot be placed without an initial match, use a documented fallback placement strategy rather than silently reducing density.
+- For the finite first campaign, use 8 levels and show the win state after clearing level 8. An endless mode can follow later.
 
 The exact numeric progression is a tuning choice. The required behavior is monotonic: as levels rise, the eligible bug region never shrinks, the target density never decreases, and the number of bugs grows until a declared cap. A later level must not be easier to generate than the previous one because of random placement variance.
 
@@ -95,7 +96,7 @@ These are domain names, not proposed Silica type declarations. Prefer a fixed-ca
 | `game_model` | Domain concepts and constants | No platform effects |
 | `board` | Bounds, occupancy, read/write, gravity helpers | Pure transformations where practical |
 | `rules` | Apply an action, lock, find/clear matches, resolve gravity/chains, update score | Deterministic input state to output state/events |
-| `randomizer` | Produce reproducible capsule pairs from a stored seed/state | Deterministic; no ambient random source |
+| `randomizer` | Produce reproducible capsule pairs and level bug fields from a stored seed/state | Deterministic; no ambient random source; bug placement receives the level's row and density settings |
 | `game_session` | Own current state, accept actions, advance ticks | May be a simple actor if the app runtime needs an event owner |
 | `platform_input` | Convert physical key events to game actions | Platform-specific edge |
 | `platform_render` | Convert immutable game state/events to pixels or text | Platform-specific edge |
@@ -186,6 +187,8 @@ Notation: `.` empty; `R`, `G`, `B` capsule pieces; `r`, `g`, `b` fixed targets. 
 11. **Target completion:** clear the final target. Expected: won phase; no new capsule spawns.
 12. **Replay determinism:** same seed and action/tick sequence twice. Expected: identical snapshots and event traces at every step.
 13. **Full capsule rotation:** start with red at the pivot and blue as the second half. Expected after two successful clockwise turns: blue is on the pivot's left and red remains at the pivot, so their spatial order is blue/red. Four turns return to the original positions.
+14. **Bottom-anchored bug field:** generate a level's starting field for several seeds. Expected: every bug lies in one of the configured bottom rows, with no initial four-cell run.
+15. **Level field growth:** generate fields for levels 1 through 8 using the same seed. Expected: the eligible row count and density rise by level until their caps; bug counts rise until the level-8 cap; no field places bugs above its eligible rows.
 
 For gravity tests, define “unsupported” precisely: a capsule piece falls one cell if the cell below is empty; repeat until stable. If pieces can fall in a column, update from bottom to top to avoid a piece moving twice in one pass, or specify an equivalent stable compaction algorithm and test it.
 

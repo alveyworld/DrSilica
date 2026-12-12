@@ -92,10 +92,10 @@ fn phase_name(g: { board: string, r: int64, c: int64, orientation: int64, a: str
 }
 
 // Debug dump (design doc section 9): one status line, then the board with its coordinates.
-// The status line holds the phase, score, seed state (rng), action index, level, chain, the number of targets
+// The status line holds the phase, score, seed state (rng), action index, level, chain, the number of bugs
 // left, and the events of the last action.
 fn dump(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> string {
-    status: string <- concat("phase ", concat(phase_name(g), concat("  score ", concat(grid@num_text(g.score), concat("  seed ", concat(grid@num_text(g.rng), concat("  action ", concat(grid@num_text(g.action), concat("  level ", concat(grid@num_text(g.level), concat("  chain ", concat(grid@num_text(g.chain), concat("  targets ", concat(grid@num_text(grid@count_targets(g.board, 0)), concat("  events ", concat(g.events, "\n"))))))))))))))));
+    status: string <- concat("phase ", concat(phase_name(g), concat("  score ", concat(grid@num_text(g.score), concat("  seed ", concat(grid@num_text(g.rng), concat("  action ", concat(grid@num_text(g.action), concat("  level ", concat(grid@num_text(g.level), concat("  chain ", concat(grid@num_text(g.chain), concat("  bugs ", concat(grid@num_text(grid@count_targets(g.board, 0)), concat("  events ", concat(g.events, "\n"))))))))))))))));
     concat(status, concat("   01234567\n", dump_rows(g, 0, "")))
 }
 
@@ -122,7 +122,7 @@ fn render(g: { board: string, r: int64, c: int64, orientation: int64, a: string,
     case g.phase == :ready of {
         true -> concat(body, "Press Enter to start.   a left  d right  w rotate  s down  x drop  p pause  r restart  q quit\n");
         false -> case g.phase == :won of {
-            true -> concat(body, "All targets cleared. Round won.   r play again   q quit\n");
+            true -> concat(body, "Campaign complete.   r play again   q quit\n");
             false -> case g.phase == :lost of {
                 true -> concat(body, "No room for the next capsule. Game over.   r play again   q quit\n");
                 false -> case g.phase == :paused of {

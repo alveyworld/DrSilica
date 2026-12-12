@@ -14,7 +14,7 @@
 //
 // The state (C below) carries the whole round: the board, the falling capsule and the next one, the score,
 // the random state, the chain length of the last landing, the phase, the event log of the last action, the
-// action count, the level and the number of targets cleared so far.
+// action count, the current campaign level and the cumulative number of bugs cleared.
 //
 // Events are plain text, one token per event, in the order they happen:
 //   start; restart; move; rotate; fall; pause; resume; lock; clear:N; settle; chain:N; level:N; spawn; won; lost;
@@ -36,6 +36,7 @@ export is_command/1;
 export game_over/1;
 export second_r/2;
 export second_c/2;
+export has_match/1;
 
 fn second_r(r: int64, orientation: int64) -> int64 {
     case orientation == 1 of {
@@ -141,6 +142,15 @@ fn unmark(marked: string, i: int64, acc: string) -> string {
     }
 }
 
+// True when the board has a run of four or more that would clear.
+fn has_match(board: string) -> boolean {
+    r: (:cleared, string, int64) | :none <- clear_once(board);
+    case r of {
+        :none -> false;
+        (:cleared, cleared: string, n: int64) -> true
+    }
+}
+
 fn clear_once(board: string) -> (:cleared, string, int64) | :none {
     marked: string <- mark_all(board, 0, "");
     n: int64 <- count_marks(marked, 0);
@@ -168,9 +178,9 @@ fn with_count(g: { board: string, r: int64, c: int64, orientation: int64, a: str
     { board: g.board, r: g.r, c: g.c, orientation: g.orientation, a: g.a, b: g.b, na: g.na, nb: g.nb, score: g.score, rng: g.rng, chain: g.chain, phase: g.phase, events: g.events, action: n, level: g.level, cleared: g.cleared }
 }
 
-// After a landing: the new board, score, chain and cleared-target count, and the level those give.
-fn with_progress(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, board: string, score: int64, chain: int64, cleared: int64, e: string) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
-    { board: board, r: g.r, c: g.c, orientation: g.orientation, a: g.a, b: g.b, na: g.na, nb: g.nb, score: score, rng: g.rng, chain: chain, phase: g.phase, events: e, action: g.action, level: game_model@level_of(cleared), cleared: cleared }
+// After a landing: save the resolved board, score, chain and cumulative bug count.
+fn with_progress(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, board: string, score: int64, chain: int64, cleared: int64, level: int64, e: string) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    { board: board, r: g.r, c: g.c, orientation: g.orientation, a: g.a, b: g.b, na: g.na, nb: g.nb, score: score, rng: g.rng, chain: chain, phase: g.phase, events: e, action: g.action, level: level, cleared: cleared }
 }
 
 fn game_over(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> boolean {
@@ -218,8 +228,23 @@ fn resolve(board: string, score: int64, step: int64, log: string) -> (string, in
     }
 }
 
-// The capsule has landed: its halves go on the board joined, the board resolves, the level is updated, then
-// the next capsule comes down, or the round is won when no targets are left.
+// Clearing a field starts the next level with a fresh board. The score, seed stream, and cumulative
+// cleared-bug count carry forward; capsule pieces from the previous field do not.
+fn next_level(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }, log: string) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
+    level: int64 <- g.level + 1;
+    placement: (string, int64) <- randomizer@place_targets(grid@dots(128, ""), game_model@bug_count(level), game_model@bug_rows(level), g.rng);
+    case placement of {
+        (board: string, rng: int64) -> {
+            source: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- { board: board, r: 0, c: 3, orientation: 0, a: g.na, b: g.nb, na: g.na, nb: g.nb, score: g.score, rng: rng, chain: 0, phase: g.phase, events: log, action: g.action, level: level, cleared: g.cleared };
+            level_log: string <- concat(log, concat("level:", concat(grid@num_text(level), ";")));
+            new_capsule(source, g.na, g.nb, level_log)
+        }
+    }
+}
+
+
+// The capsule has landed: resolve the field, then either spawn another capsule, build the next level's
+// bottom-anchored bug field, or finish the campaign.
 fn lock_capsule(g: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 }) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
     pivot_dir: int64 <- link_dir_for_orientation(g.orientation);
     second_dir: int64 <- opposite_link_dir(pivot_dir);
@@ -231,25 +256,22 @@ fn lock_capsule(g: { board: string, r: int64, c: int64, orientation: int64, a: s
         (board: string, score: int64, steps: int64, log: string) -> {
             after: int64 <- grid@count_targets(board, 0);
             total: int64 <- g.cleared + before - after;
-            oldlevel: int64 <- g.level;
-            newlevel: int64 <- game_model@level_of(total);
-            log2: string <- case newlevel > oldlevel of {
-                true -> concat(log, concat("level:", concat(grid@num_text(newlevel), ";")));
-                false -> log
-            };
-            g2: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- with_progress(g, board, score, steps, total, log2);
+            g2: { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } <- with_progress(g, board, score, steps, total, g.level, log);
             case after == 0 of {
-                true -> with_phase(g2, :won, concat(log2, "won;"));
-                false -> new_capsule(g2, g.na, g.nb, log2)
+                true -> case g.level == game_model@max_level() of {
+                    true -> with_phase(g2, :won, concat(log, "won;"));
+                    false -> next_level(g2, log)
+                };
+                false -> new_capsule(g2, g.na, g.nb, log)
             }
         }
     }
 }
 
-// A new round: the targets are scattered over the lower half and the first capsule is drawn. The round waits
+// A new campaign: generate the level-one bug field at the bottom and draw the first capsule. The round waits
 // in the ready phase until Enter starts it.
 fn new_game(seed: int64) -> { board: string, r: int64, c: int64, orientation: int64, a: string, b: string, na: string, nb: string, score: int64, rng: int64, chain: int64, phase: atom, events: string, action: int64, level: int64, cleared: int64 } {
-    p: (string, int64) <- randomizer@place_targets(grid@dots(128, ""), game_model@targets_at_start(), seed);
+    p: (string, int64) <- randomizer@place_targets(grid@dots(128, ""), game_model@bug_count(1), game_model@bug_rows(1), seed);
     case p of {
         (board: string, s2: int64) -> {
             s3: int64 <- randomizer@next_rand(s2);

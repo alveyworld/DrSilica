@@ -17,6 +17,9 @@ def start(cells, r, c, horiz, a, b, na='G', nb='B'):
     return ('{ board: %s, r: %d, c: %d, orientation: %s, a: "%s", b: "%s", na: "%s", nb: "%s", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 }'
             % (board_expr(cells), r, c, '0' if horiz else '3', a, b, na, nb))
 
+def start_level(cells, r, c, horiz, a, b, level):
+    return start(cells, r, c, horiz, a, b).replace('level: 1', 'level: %d' % level)
+
 def start_o(cells, r, c, o, a, b, na='G', nb='B'):
     return ('{ board: %s, r: %d, c: %d, orientation: %d, a: "%s", b: "%s", na: "%s", nb: "%s", score: 0, rng: 7, chain: 0, phase: :falling, events: "", action: 0, level: 1, cleared: 0 }'
             % (board_expr(cells), r, c, o, a, b, na, nb))
@@ -28,6 +31,40 @@ tests = []
 
 def add(title, body):
     tests.append((title, body))
+
+HELPERS = '''
+// Design doc section 8, scenarios 14 and 15: the bug field for one level and seed.
+fn bottom_ok(board: string, i: int64, rows: int64) -> boolean {
+    case i == 128 of {
+        true -> true;
+        false -> case grid@is_target(grid@at(board, i)) and (i / 8 < 16 - rows) of {
+            true -> false;
+            false -> bottom_ok(board, i + 1, rows)
+        }
+    }
+}
+
+fn field_ok(seed: int64, level: int64) -> boolean {
+    p: (string, int64) <- randomizer@place_targets(grid@dots(128, ""), game_model@bug_count(level), game_model@bug_rows(level), seed);
+    case p of {
+        (board: string, s: int64) -> bottom_ok(board, 0, game_model@bug_rows(level)) and (grid@count_targets(board, 0) == game_model@bug_count(level)) and not rules@has_match(board)
+    }
+}
+
+fn fields_ok(seed: int64, level: int64) -> boolean {
+    case level > 8 of {
+        true -> true;
+        false -> field_ok(seed, level) and fields_ok(seed, level + 1)
+    }
+}
+
+fn growth_ok(level: int64) -> boolean {
+    case level > 8 of {
+        true -> true;
+        false -> (game_model@bug_count(level) >= game_model@bug_count(level - 1)) and (game_model@bug_rows(level) >= game_model@bug_rows(level - 1)) and (game_model@bug_density_percent(level) >= game_model@bug_density_percent(level - 1)) and growth_ok(level + 1)
+    }
+}
+'''
 
 # 1. Blocked move: a capsule against the left wall; move left changes nothing and logs nothing.
 add('1 blocked move: left wall', f'''
@@ -142,23 +179,23 @@ fn t() -> boolean {{
     check("10 spawn blocked: phase is lost, loss logged once, later ticks log nothing", (g1.phase == :lost) and (g1.events == "lock;lost;") and (g2.phase == :lost) and (g2.events == ""))
 }}''')
 
-# 11. Target completion: the last targets clear, the round is won, no capsule spawns afterwards.
+# 11. Clearing a bug field starts the next level with a fresh field.
 cells11 = {(15, 0): 'r', (15, 1): 'r', (15, 2): 'r'}
-add('11 target completion', f'''
+add('11 field completion', f'''
 fn t() -> boolean {{
     g0: {G} <- {start(cells11, 14, 3, True, 'R', 'R')};
     g1: {G} <- rules@tick(rules@tick(g0));
-    check("11 target completion: board empty, phase won, score 50, events lock clear won", (g1.board == {board_expr({})}) and (g1.phase == :won) and (g1.score == 50) and (g1.events == "lock;clear:5;won;"))
+    check("11 field completion: level 2 starts with 8 bugs, score carries over", (g1.level == 2) and (grid@count_targets(g1.board, 0) == game_model@bug_count(2)) and (g1.score == 50) and (g1.events == "lock;clear:5;level:2;spawn;"))
 }}''')
 
-# 11b. After the round is won, no capsule spawns: keys and gravity change nothing.
-add('11b no spawn after won', f'''
+# 11b. After the final level is won, no capsule spawns: keys and gravity change nothing.
+add('11b no spawn after campaign win', f'''
 fn t() -> boolean {{
-    g0: {G} <- {start(cells11, 14, 3, True, 'R', 'R')};
+    g0: {G} <- {start_level(cells11, 14, 3, True, 'R', 'R', 8)};
     g1: {G} <- rules@tick(rules@tick(g0));
     g2: {G} <- rules@command(g1, "x");
     g3: {G} <- rules@tick(g2);
-    check("11b after won: drop and gravity change nothing and log nothing", (g2.r == g1.r) and (g2.c == g1.c) and (g2.board == g1.board) and (g2.phase == :won) and (g3.events == "") and (g3.phase == :won))
+    check("11b after campaign win: drop and gravity change nothing and log nothing", (g2.r == g1.r) and (g2.c == g1.c) and (g2.board == g1.board) and (g2.phase == :won) and (g3.events == "") and (g3.phase == :won))
 }}''')
 
 # 12. Replay determinism: the same seed and key sequence give the same board, score and phase.
@@ -204,7 +241,7 @@ fn t() -> boolean {{
     g1: {G} <- rules@command(g0, "d");
     d: string <- render@dump(g1);
     _: boolean <- check("15 dump: status line starts with phase, score, seed and action", substring(d, 0, 13) == "phase falling" and (length_bytes(d) > 40));
-    check("15 dump: status line shows action 1 after one key", substring(d, 0, 84) == "phase falling  score 0  seed 7  action 1  level 1  chain 0  targets 0  events move;\n")
+    check("15 dump: status line shows action 1 after one key", substring(d, 0, 81) == "phase falling  score 0  seed 7  action 1  level 1  chain 0  bugs 0  events move;\n")
 }}''')
 
 # 16. Ready: a new round waits for Enter; gravity does nothing until then; Enter starts it.
@@ -216,13 +253,13 @@ fn t() -> boolean {{
     check("16 ready: no gravity while ready; Enter starts the round", (g0.phase == :ready) and (g1.r == g0.r) and (g1.events == "") and (g2.phase == :falling) and (g2.events == "start;") and (g2.action == 1))
 }}''')
 
-# 17. Level: four targets cleared raise the level; gravity speeds up, with a cap.
-cells17 = {(15, 0): 'r', (15, 1): 'r', (15, 2): 'r', (15, 3): 'r', TG: 'g'}
+# 17. Clearing the whole bug field starts the next level with a larger bottom-anchored field.
+cells17 = {(15, 0): 'r', (15, 1): 'r', (15, 2): 'r', (15, 3): 'r'}
 add('17 level up and gravity', f'''
 fn t() -> boolean {{
     g0: {G} <- {start(cells17, 14, 4, True, 'R', 'R')};
     g1: {G} <- rules@tick(rules@tick(g0));
-    check("17 level: four targets cleared give level 2, logged; gravity 550 ms at level 2, capped at 200 ms", (g1.level == 2) and (g1.cleared == 4) and (g1.events == "lock;clear:6;level:2;spawn;") and (game_model@gravity_ms(2) == 550) and (game_model@gravity_ms(100) == 200) and (game_model@gravity_ms(1) == 600))
+    check("17 level: clearing all bugs starts level 2 with 8 new bottom bugs", (g1.level == 2) and (g1.cleared == 4) and (grid@count_targets(g1.board, 0) == game_model@bug_count(2)) and (g1.events == "lock;clear:6;level:2;spawn;") and (game_model@gravity_ms(2) == 550) and (game_model@gravity_ms(100) == 250) and (game_model@gravity_ms(1) == 600))
 }}''')
 
 # 18. Full turn: four clockwise rotations on an open board return to the start orientation.
@@ -272,6 +309,27 @@ fn t() -> boolean {{
     check("22 landing after a turn: pivot R joined down, second G joined up, both stay put", (g1.board == {board_expr(exp22)}) and (g1.phase == :falling))
 }}''')
 
+# 13. Full capsule rotation (doc scenario 13): two clockwise turns put the second half on the left; four return.
+add('13 two turns, four turns', f'''
+fn t() -> boolean {{
+    g0: {G} <- {start_o(EMPTY, 10, 3, 0, 'R', 'B')};
+    g2: {G} <- rules@command(rules@command(g0, "w"), "w");
+    g4: {G} <- rules@command(rules@command(g2, "w"), "w");
+    check("13 rotation: after two turns blue is left of red at the pivot; after four, back to the start", (g2.a == "R") and (g2.b == "B") and (rules@second_c(g2.c, g2.orientation) == 2) and (g2.r == 10) and (g2.c == 3) and (g4.orientation == 0) and (g4.r == 10) and (g4.c == 3))
+}}''')
+
+# 14. Bottom-anchored bug field (doc scenario 14): several seeds, every level, no starting four-run.
+add('14 bottom-anchored bug field', f'''
+fn t() -> boolean {{
+    check("14 bug field: every bug is in the bottom rows, the count matches, and no run is pre-made, for five seeds", fields_ok(1, 1) and fields_ok(7, 1) and fields_ok(42, 1) and fields_ok(99, 1) and fields_ok(12345, 1))
+}}''')
+
+# 15. Level field growth (doc scenario 15): rows, density and bug counts never shrink; the cap holds at level 8.
+add('15 level field growth', f'''
+fn t() -> boolean {{
+    check("15 growth: rows, density and bug counts rise by level up to their caps; level 8 is the cap", growth_ok(2) and (game_model@bug_count(8) == game_model@bug_count(9)) and (game_model@bug_density_percent(8) == 60) and (game_model@bug_rows(8) == 8))
+}}''')
+
 # Extra: the same seed gives the same starting round; a different seed gives a different one.
 add('extra new round is seeded', f'''
 fn t() -> boolean {{
@@ -283,6 +341,8 @@ fn t() -> boolean {{
 
 head = '''module main;
 
+use grid;
+use randomizer;
 use rules;
 use render;
 use game_model;
@@ -297,6 +357,7 @@ fn check(name: string, ok: boolean) -> boolean {
 }
 
 '''
+head = head + HELPERS + '\n'
 out = []
 for i, (title, code) in enumerate(tests):
     out.append(code.replace('fn t()', 'fn t%d()' % i, 1))

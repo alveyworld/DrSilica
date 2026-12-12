@@ -4,34 +4,59 @@
 //   :ready    the first capsule waits; Enter starts the round
 //   :falling  a capsule is in play
 //   :paused   play is stopped with p; ticks do nothing
-//   :won      every target is gone; no capsule spawns
+//   :won      the final campaign level is clear; no capsule spawns
 //   :lost     the next capsule's cells were taken
 module game_model;
 
-export targets_at_start/0;
-export targets_per_level/0;
-export level_of/1;
+export max_level/0;
+export bug_rows/1;
+export bug_density_percent/1;
+export bug_count/1;
 export gravity_ms/1;
 
-// Targets scattered over the lower half when a round starts.
-fn targets_at_start() -> int64 {
+// The first campaign has eight levels; later levels can be added if desired.
+fn max_level() -> int64 {
     8
 }
 
-// Every this many targets cleared raises the level by one.
-fn targets_per_level() -> int64 {
-    4
+fn bounded_level(level: int64) -> int64 {
+    case level < 1 of {
+        true -> 1;
+        false -> case level > max_level() of {
+            true -> max_level();
+            false -> level
+        }
+    }
 }
 
-// The level for a total number of targets cleared. Level 1 is the start.
-fn level_of(cleared: int64) -> int64 {
-    1 + cleared / targets_per_level()
+// Level 1 uses the two rows at the bottom; each later level adds one row, up to eight.
+fn bug_rows(level: int64) -> int64 {
+    rows: int64 <- 2 + bounded_level(level) - 1;
+    case rows > 8 of {
+        true -> 8;
+        false -> rows
+    }
 }
 
-// The gravity interval in milliseconds for a level: 600 ms at level 1, 50 ms faster per level,
-// never faster than the declared maximum speed of 200 ms per row.
+// Bug occupancy starts at 25% of eligible cells and rises by five percentage points per level,
+// capped at 60%.
+fn bug_density_percent(level: int64) -> int64 {
+    density: int64 <- 25 + 5 * (bounded_level(level) - 1);
+    case density > 60 of {
+        true -> 60;
+        false -> density
+    }
+}
+
+// Round up so every level's field is at least as dense as its configured target density.
+fn bug_count(level: int64) -> int64 {
+    cells: int64 <- bug_rows(level) * 8;
+    (cells * bug_density_percent(level) + 99) / 100
+}
+
+// The gravity interval: 600 ms at level 1, 50 ms faster per level, never below 200 ms.
 fn gravity_ms(level: int64) -> int64 {
-    slow: int64 <- 600 - 50 * (level - 1);
+    slow: int64 <- 600 - 50 * (bounded_level(level) - 1);
     case slow < 200 of {
         true -> 200;
         false -> slow
